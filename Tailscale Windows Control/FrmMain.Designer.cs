@@ -15,7 +15,7 @@
         /// </summary>
         private void InitializeComponent()
         {
-            btnGetStatus = new Button();
+            BtnGetStatus = new Button();
             flpExitNodeButtons = new FlowLayoutPanel();
             label1 = new Label();
             lblStatusText = new Label();
@@ -24,22 +24,24 @@
             // 
             // btnGetStatus
             // 
-            btnGetStatus.BackColor = SystemColors.Control;
-            btnGetStatus.FlatStyle = FlatStyle.System;
-            btnGetStatus.ForeColor = SystemColors.ControlText;
-            btnGetStatus.Location = new Point(3, 3);
-            btnGetStatus.Name = "btnGetStatus";
-            btnGetStatus.Size = new Size(150, 46);
-            btnGetStatus.TabIndex = 0;
-            btnGetStatus.Text = "Get Status";
-            btnGetStatus.UseVisualStyleBackColor = false;
-            btnGetStatus.Click += BtnGetStatus_Click;
+            BtnGetStatus.AutoSize = true;
+            BtnGetStatus.AutoSizeMode = AutoSizeMode.GrowOnly;
+            BtnGetStatus.BackColor = SystemColors.Control;
+            BtnGetStatus.FlatStyle = FlatStyle.System;
+            BtnGetStatus.ForeColor = SystemColors.ControlText;
+            BtnGetStatus.Location = new Point(3, 3);
+            BtnGetStatus.Name = "BtnGetStatus";
+            BtnGetStatus.Size = new Size(75, 23);
+            BtnGetStatus.TabIndex = 0;
+            BtnGetStatus.Text = "Get Status";
+            BtnGetStatus.UseVisualStyleBackColor = false;
+            BtnGetStatus.Click += BtnGetStatus_Click;
             // 
             // flpExitNodeButtons
             // 
             flpExitNodeButtons.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             flpExitNodeButtons.BackColor = SystemColors.Control;
-            flpExitNodeButtons.Controls.Add(btnGetStatus);
+            flpExitNodeButtons.Controls.Add(BtnGetStatus);
             flpExitNodeButtons.FlowDirection = FlowDirection.TopDown;
             flpExitNodeButtons.ForeColor = SystemColors.ControlText;
             flpExitNodeButtons.Location = new Point(12, 85);
@@ -85,7 +87,7 @@
 
         #endregion
 
-        private Button btnGetStatus;
+        private Button BtnGetStatus;
         private FlowLayoutPanel flpExitNodeButtons;
         private Label label1;
         private Label lblStatusText;

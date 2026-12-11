@@ -8,7 +8,6 @@ namespace Tailscale_Windows_Control;
 public partial class FrmMain : Form
 {
     public readonly FrmMainViewModel _vm;
-    public readonly Button _btnGetStatus;
 
     /// <summary>
     /// Global timer which when ticked polls TailScale for status changes.
@@ -33,6 +32,12 @@ public partial class FrmMain : Form
     /// Flag to indicate that we are still in start-up mode.
     /// </summary>
     private bool m_isStartup = true;
+    
+    /// <summary>
+    /// Counter to keep track of how many times the timer_tick has timed out via
+    /// OperationCancelledException
+    /// </summary>
+    private int _timeoutCounter = 0;
 
     /// <summary>
     /// Time in milliseconds to tick the global timer at startup which polls TailScale.
@@ -69,13 +74,6 @@ public partial class FrmMain : Form
             _vm = newVM;
         }
 
-        _btnGetStatus = new()
-        {
-            AutoSize = true
-            , Text = "Get Status"
-        };
-        _btnGetStatus.Click += BtnGetStatus_Click;
-
         _timer = new()
         {
             Interval = m_startupTimerInterval
@@ -84,7 +82,11 @@ public partial class FrmMain : Form
         _timer.Start();
 
         lblStatusText.DataBindings.Add("Text", _vm, nameof(_vm.StatusLabel));
-        Icon = new(Assembly.GetExecutingAssembly().GetManifestResourceStream("Tailscale_Windows_Control.Icons.Tailscale.ico") ?? Stream.Null);
+        using Stream? iconStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Tailscale_Windows_Control.Icons.Tailscale.ico");
+        if (iconStream is not null)
+        {
+            Icon = new(iconStream);
+        }
     }
 
     /// <summary>
@@ -132,6 +134,13 @@ public partial class FrmMain : Form
             // Mandatory: SystemEvents is static and will leak the Form if not unsubscribed
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             components?.Dispose();
+
+            _timer.Stop();
+            _timer.Tick -= Timer_Tick;
+            _timer.Dispose();
+
+            taskbarIcon.Visible = false;
+            taskbarIcon.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -145,7 +154,7 @@ public partial class FrmMain : Form
     private FrmMainViewModel? SetupViewModel()
     {
         if (Properties.Settings.Default.TailscaleLocation is not null
-                    && File.Exists(Properties.Settings.Default.TailscaleLocation))
+            && File.Exists(Properties.Settings.Default.TailscaleLocation))
         {
             return new(Properties.Settings.Default.TailscaleLocation);
         }
@@ -226,12 +235,38 @@ public partial class FrmMain : Form
     /// <inheritdoc cref="TaskbarService.SetOverlay(nint, Icon?, string)" path="/exception"/>
     private async void Timer_Tick(object? sender, EventArgs e)
     {
-        await _vm.GetStatusCommand.ExecuteAsync(null);
+        _timer.Stop();
+
+        try
+        {
+            await _vm.GetStatusCommand.ExecuteAsync(null);
+            _timeoutCounter = 0;
+        }
+        catch (OperationCanceledException)
+        { // We're starting up and this is likely a false timeout
+            _timeoutCounter++;
+            if (_timeoutCounter > 10)
+            {
+                _vm.StatusLabel = "Tailscale status timed out 10 or more times.";
+            }
+            return;
+        }
+        catch(Exception ex)
+        {
+            _vm.StatusLabel = $"Error: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                _timer.Start();
+            }
+        }
 
         if (m_isStartup && (_vm.Status?.Peers?.Count ?? 0) > 0)
         {
-            Timer? tmr = sender as Timer;
-            tmr?.Interval = m_regularTimerInterval;
+            _timer.Interval = m_regularTimerInterval;
             m_isStartup = false;
         }
 
@@ -270,41 +305,68 @@ public partial class FrmMain : Form
     /// <inheritdoc cref="Control.ControlCollection.Add(Control)" path="/exception"/>
     private void SetConnectionButtons()
     {
-        List<Peer> newExitNodes = [];
+        List<KeyValuePair<string, Peer>> newExitNodes = [];
         List<Button> exitNodeButtons = [];
 
         foreach (KeyValuePair<string, Peer> peerItem in _vm.Status?.Peers?.ToArray() ?? [])
         {
-            Peer peer = peerItem.Value;
-            if (peer is null)
+            if (peerItem.Value?.ExitNodeOption is true)
             {
-                continue;
+                newExitNodes.Add(new(peerItem.Key, peerItem.Value));
             }
-            if (!peer.ExitNodeOption.HasValue
-                || !peer.ExitNodeOption.Value)
-            {
-                continue;
-            }
-
-            Button newButton = new()
-            {
-                AutoSize = true
-                , Text = $"{(peer.ExitNode.HasValue && peer.ExitNode.Value ? "Disconnect" : "Connect")} {peer.HostName}"
-                , Tag = peerItem.Key
-            };
-            newButton.Click += BtnExitNode_Click;
-
-            newExitNodes.Add(peer);
-            exitNodeButtons.Add(newButton);
         }
 
+        List<Peer> newPeers = [.. newExitNodes.Select(kvp => kvp.Value)];
+
         if (_exitNodes is null
-            || _exitNodes.Except(newExitNodes, new PeerComparer()).Any())
+            || _exitNodes.Except(newPeers, new PeerComparer()).Any()
+            || _exitNodes.Count != newPeers.Count)
         {
-            flpExitNodeButtons.Controls.Clear();
-            flpExitNodeButtons.Controls.Add(_btnGetStatus);
-            flpExitNodeButtons.Controls.AddRange([.. exitNodeButtons]);
-            _exitNodes = newExitNodes;
+            flpExitNodeButtons.SuspendLayout();
+            try
+            {
+                for(int i = flpExitNodeButtons.Controls.Count - 1; i >= 0; i--)
+                {
+                    Control control = flpExitNodeButtons.Controls[i];
+                    if (ReferenceEquals(control, BtnGetStatus))
+                    {
+                        continue;
+                    }
+
+                    flpExitNodeButtons.Controls.RemoveAt(i);
+                    if(control is Button oldButton)
+                    {
+                        oldButton.Click -= BtnExitNode_Click;
+                    }
+
+                    control.Dispose();
+                }
+
+                if (!flpExitNodeButtons.Controls.Contains(BtnGetStatus))
+                {
+                    flpExitNodeButtons.Controls.Add(BtnGetStatus);
+                }
+
+                foreach ((string peerId, Peer peer) in newExitNodes)
+                {
+                    Button newButton = new()
+                    {
+                        AutoSize = true
+                        , AutoSizeMode = AutoSizeMode.GrowOnly
+                        , FlatStyle = FlatStyle.System
+                        , Text = $"{(peer.ExitNode is true ? "Disconnect" : "Connect")} {peer.HostName}"
+                        , Tag = peerId
+                    };
+                    newButton.Click += BtnExitNode_Click;
+                    flpExitNodeButtons.Controls.Add(newButton);
+                }
+
+                _exitNodes = newPeers;
+            }
+            finally
+            {
+                flpExitNodeButtons.ResumeLayout();
+            }
         }
 
         taskbarIcon.Visible = true;
