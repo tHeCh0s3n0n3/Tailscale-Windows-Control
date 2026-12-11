@@ -39,22 +39,10 @@ public sealed partial class FrmMainViewModel : ObservableObject
     [ObservableProperty]
     public partial bool StateChanged { get; set; } = false;
 
-    private readonly ProcessStartInfo _processStartInfoDefault;
-
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE0290:Use primary constructor", Justification = "I dislike primary constructors.")]
     public FrmMainViewModel(string tailscaleExecutablePath)
     {
         TailscaleLocation = tailscaleExecutablePath;
-
-        _processStartInfoDefault
-            = new ProcessStartInfo(TailscaleLocation)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            LoadUserProfile = false,
-            WindowStyle = ProcessWindowStyle.Hidden
-        };
     }
 
     /// <summary>
@@ -95,14 +83,43 @@ public sealed partial class FrmMainViewModel : ObservableObject
     /// <inheritdoc cref="StreamReader.ReadToEndAsync(CancellationToken)" path="/exception"/>
     /// <inheritdoc cref="Process.WaitForExitAsync(CancellationToken)" path="/exception"/>
     [RelayCommand]
-    private async Task<string> ExecuteTailscaleCommand(string arguments, CancellationToken cancellationToken = default)
+    private async Task<string> ExecuteTailscaleCommand(string arguments
+                                                       , CancellationToken cancellationToken = default)
     {
-        _processStartInfoDefault.Arguments = arguments;
+        try
+        {
+            ProcessTextOutput capturedTextOutput
+                = await Process.RunAndCaptureTextAsync(CreateStartInfo(TailscaleLocation, arguments), cancellationToken);
 
-        ProcessTextOutput capturedText
-            = await Process.RunAndCaptureTextAsync(_processStartInfoDefault, cancellationToken);
-        return capturedText.StandardOutput.Trim();
+            if (capturedTextOutput.ExitStatus.Canceled)
+            {
+                return string.Empty;
+            }
+
+            return capturedTextOutput.StandardOutput.Trim();
+        }
+        catch (OperationCanceledException)
+        {
+            return string.Empty;
+        }
     }
+
+    /// <summary>
+    /// Creates <see cref="ProcessStartInfo" /> with the supplied arguments and configured
+    /// as required.
+    /// </summary>
+    /// <param name="arguments">Arguments to provide to <see cref="TailscaleLocation"/></param>
+    /// <returns>A fully configured <see cref="ProcessStartInfo"/></returns>
+    private static ProcessStartInfo CreateStartInfo(string tailscaleLocation, string arguments)
+        => new(tailscaleLocation, arguments)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            LoadUserProfile = false,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
 
     /// <summary>
     /// Get the current staus from Tailscale manually.
@@ -133,6 +150,11 @@ public sealed partial class FrmMainViewModel : ObservableObject
     private async Task GetStatus(CancellationToken cancellationToken = default)
     {
         string output = await ExecuteTailscaleCommand("status --json", cancellationToken);
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return;
+        }
+
         output = output.Replace("\r\n", "\n")
                        .Replace("\n\r", "\n")
                        .Replace("\r", "\n")
@@ -141,7 +163,7 @@ public sealed partial class FrmMainViewModel : ObservableObject
             || !CommandResult.Equals(output))
         {
             CommandResult = output;
-        }
+        }        
 
         using MemoryStream ms = new(Encoding.UTF8.GetBytes(output));
         Status = await JsonSerializer.DeserializeAsync<TailscaleStatus>(ms, options: null, cancellationToken: cancellationToken);
